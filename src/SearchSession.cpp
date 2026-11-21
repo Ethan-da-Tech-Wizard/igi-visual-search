@@ -25,9 +25,10 @@
 // swap), and dismiss() overwrites the text buffers with igi_bzero() before
 // releasing them. See the NOTE in dismiss() about copy-on-write limits.
 //
-// Known limits: the "cr" debug dump in onQueryChanged() (see there) defeats
-// the wipe; activate() uses function-local statics for re-entrancy and debounce,
-// so there is effectively one session per process.
+// Known limits: activate() uses function-local statics for re-entrancy and
+// debounce, so there is effectively one session per process. (A leftover debug
+// block that dumped the corpus to /tmp when the query was "cr" was removed: it
+// defeated the wipe/mlock protections described above.)
 // ==============================================================================
 
 #include "SearchSession.h"
@@ -432,20 +433,6 @@ void SearchSession::onQueryChanged(const QString& query) {
 
     // At most 50 matches with a minimum score of 0.70 (see FuzzySearch.h for the score).
     const auto matches = search::FuzzySearch::topK(query, corpus_, 50, 0.70f);
-
-    // WARNING (debug code left in): when the query is exactly "cr" the whole OCR
-    // corpus is written in plain text to /tmp/igi_corpus_dump.txt. This bypasses
-    // the wipe and mlock protections above; it should be removed (see
-    // test_dump_corpus.patch, which is where it came from).
-    if (query == "cr") {
-        QFile f("/tmp/igi_corpus_dump.txt");
-        if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            QTextStream out(&f);
-            for (const auto& wb : corpus_) {
-                out << wb.text << " -> " << wb.normalizedText << "\n";
-            }
-        }
-    }
 
     // Convert WordBox pixel rectangles (relative to the captured window, physical
     // pixels) to absolute logical screen coordinates: add the window origin, then
