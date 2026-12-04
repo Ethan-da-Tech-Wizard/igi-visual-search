@@ -25,7 +25,7 @@ Please **do not** open public GitHub issues for security vulnerabilities.
 
 Instead, report vulnerabilities privately through GitHub Private Vulnerability Reporting:
 
-- https://github.com/Ethan-da-Tech-Wizard/igi/security/advisories/new
+- https://github.com/Ethan-da-Tech-Wizard/igi-visual-search/security/advisories/new
 
 Please include:
 1. A clear description of the vulnerability and its potential impact.
