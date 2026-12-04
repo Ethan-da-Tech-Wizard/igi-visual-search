@@ -107,6 +107,22 @@ add_executable(igi
 
 target_link_libraries(igi PRIVATE igi_core)
 
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(IGI_HARDENING_COMPILE_OPTIONS
+        -Wall
+        -Wextra
+        -fstack-protector-strong
+        -D_GLIBCXX_ASSERTIONS
+        -fPIE
+        $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>
+    )
+    target_compile_options(igi_core PRIVATE ${IGI_HARDENING_COMPILE_OPTIONS})
+    target_compile_options(igi PRIVATE ${IGI_HARDENING_COMPILE_OPTIONS})
+    if(UNIX AND NOT APPLE)
+        target_link_options(igi PRIVATE -pie -Wl,-z,relro -Wl,-z,now)
+    endif()
+endif()
+
 # Tests suite
 if(IGI_BUILD_TESTS)
     enable_testing()

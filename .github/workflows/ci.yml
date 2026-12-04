@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 # ── Job 1: build + unit tests ─────────────────────────────────────────────────
 jobs:
   build-and-test:
