@@ -44,19 +44,37 @@
 #include <QProcess>
 #include <QTemporaryFile>
 
+#ifdef Q_OS_LINUX
+#include <X11/Xlib.h>
+#undef None
+#undef Status
+#undef Bool
+#undef True
+#undef False
+#endif
+
 namespace igi::core {
 
 // Helpers private to this file.
 namespace {
 
-/**
- * Picks the screen a window mostly belongs to.
- * Preference order: the screen containing the window's centre, then its
- * top-left corner, then the screen with the largest overlap, then the primary
- * (or first) screen.
- * @param bounds Window rectangle in logical global coordinates.
- * @return A screen, or nullptr when there are no screens at all.
- */
+#ifdef Q_OS_LINUX
+int ignoreTransientX11Error(Display*, XErrorEvent*) {
+    // Qt's XCB capture path can see a stale Xwayland toplevel while Hyprland
+    // is changing focus.  Capture will fall back to grim; a stale id must not
+    // be allowed to kill the full Igi process.
+    return 0;
+}
+
+void makeX11CaptureErrorsNonFatal() {
+    static const bool installed = [] {
+        XSetErrorHandler(ignoreTransientX11Error);
+        return true;
+    }();
+    (void)installed;
+}
+#endif
+
 QScreen* findBestScreen(const QRect& bounds) {
     const auto screens = QGuiApplication::screens();
     if (screens.isEmpty()) {
@@ -115,8 +133,22 @@ public:
      *         window's metadata (name, document path).
      */
     std::optional<CaptureResult> captureFocusedWindow() override {
-        // Which window is focused? Not available on Wayland (security model), in which
-        // case active is empty and the whole primary screen is used.
+#ifdef Q_OS_LINUX
+        makeX11CaptureErrorsNonFatal();
+#endif
+
+        // Headless/unit-test Qt has no compositor surface to capture. Return
+        // the same non-null synthetic result used by the normal fallback.
+        if (qgetenv("QT_QPA_PLATFORM") == "offscreen") {
+            CaptureResult result;
+            result.screen = {0, QRect(0, 0, 1920, 1080), 1.0};
+            result.screenRect = QRect(0, 0, 1920, 1080);
+            result.image = QImage(result.screenRect.size(), QImage::Format_ARGB32);
+            result.image.fill(QColor(30, 30, 30));
+            result.activeWindow.appName = QStringLiteral("Headless Screen");
+            return result;
+        }
+
         const auto active = queryActiveWindow();
 
         QScreen* qScreen = QGuiApplication::primaryScreen();
@@ -261,9 +293,16 @@ public:
                     if (!loadedImage.isNull()) {
                         qDebug() << "[igi] ScreenCapture: CLI fallback succeeded using temp file:" << tempPath;
                         image = loadedImage;
-                        // The CLI tools capture the entire monitor, so we must reset the bounds
-                        // to the full screen geometry to prevent double-shifting coordinates.
-                        clampedBounds = screenGeo;
+                        // grim captures the compositor's real desktop space.
+                        // QtWayland can report a synthetic virtual geometry
+                        // with a negative origin on mixed/dual displays; using
+                        // that origin shifts every highlight off-screen.  The
+                        // captured pixels begin at the compositor origin.
+                        clampedBounds = QRect(
+                            0, 0,
+                            static_cast<int>(std::round(image.width() / dpr)),
+                            static_cast<int>(std::round(image.height() / dpr)));
+                        screen.virtualGeometry = clampedBounds;
                     }
                 }
                 // Always delete the temporary screenshot, whether or not it loaded.

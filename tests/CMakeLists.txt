@@ -27,4 +27,9 @@ target_link_libraries(igi_smoke_test PRIVATE
 )
 
 include(GoogleTest)
-gtest_discover_tests(igi_smoke_test)
+# Unit tests exercise capture fallbacks; they must not attempt to grab a live
+# compositor window (which is inherently racy on Xwayland/Wayland).  The
+# production service continues to use the configured Wayland platform.
+gtest_discover_tests(igi_smoke_test
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

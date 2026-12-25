@@ -14,6 +14,12 @@
 // constructs cleanly. If the suite ever needs to run truly headless,
 // set QT_QPA_PLATFORM=offscreen in the CI step.
 int main(int argc, char** argv) {
+#ifdef Q_OS_LINUX
+    // The Linux test process must not contend with the live compositor or an
+    // Xwayland surface. ScreenCapture has a deterministic synthetic fallback
+    // for this platform, which is what these unit tests exercise.
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
     QApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

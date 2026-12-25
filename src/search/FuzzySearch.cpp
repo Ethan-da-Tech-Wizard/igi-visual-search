@@ -186,14 +186,17 @@ std::vector<Match> FuzzySearch::topK(const QString& query, const std::vector<Wor
 
             float score = 0.0f;
 
-            // Prevent visual overload for very short queries (1-2 characters)
-            // by restricting matches to exact or prefix only: edit distance on two
-            // letters would match almost every word.
+            // A visual finder should show every visible occurrence of a short
+            // query (for example, typing "h" should light up words that
+            // contain h anywhere), not only words that start with it.  Keep
+            // the top-K cap to prevent the overlay from becoming unbounded.
             if (queryNorm.length() <= 2) {
                 if (windowNorm == queryNorm) {
                     score = 1.0f;
                 } else if (windowNorm.startsWith(queryNorm)) {
                     score = 0.90f;
+                } else if (windowNorm.contains(queryNorm)) {
+                    score = 0.80f;
                 }
             // Normal queries: cheap exact / prefix / substring tests first (fixed scores
             // 1.0 / 0.90 / 0.80), edit distance only as the last resort.

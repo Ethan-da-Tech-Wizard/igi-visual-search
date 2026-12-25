@@ -13,6 +13,7 @@
 #include <iostream>
 #include <unistd.h>
 #include <poll.h>
+#include <QByteArray>
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
@@ -34,6 +35,16 @@ public:
     bool registerHotkey(Callback callback) override {
         if (registered_) {
             return true;
+        }
+
+        // Wayland compositors deliberately do not permit arbitrary clients to
+        // grab global shortcuts.  On Hyprland, the native `bind = ... exec`
+        // integration activates Igi through its local IPC socket instead.
+        const QByteArray sessionType = qgetenv("XDG_SESSION_TYPE");
+        if (sessionType.compare("wayland", Qt::CaseInsensitive) == 0 ||
+            !qgetenv("WAYLAND_DISPLAY").isEmpty()) {
+            std::cerr << "[igi] HotkeyListener: X11 global hotkeys are unavailable on Wayland; use the compositor binding.\n";
+            return false;
         }
 
         callback_ = std::move(callback);

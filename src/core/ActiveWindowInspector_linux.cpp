@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <QDir>
+#include <QByteArray>
 #include <QFile>
 #include <QGuiApplication>
 #include <QRect>
@@ -29,11 +30,50 @@
 
 namespace igi::core {
 
+namespace {
+
+// Xlib's default error handler terminates the process for a stale Xwayland
+// window id.  That is normal when focus belongs to a native Wayland surface,
+// so turn it into a failed optional inspection instead.
+int ignoreXError(Display*, XErrorEvent*) {
+    return 0;
+}
+
+class XErrorTrap final {
+public:
+    explicit XErrorTrap(Display* display)
+        : display_(display), previous_(XSetErrorHandler(ignoreXError)) {}
+
+    ~XErrorTrap() {
+        if (display_) {
+            XSync(display_, 0);
+        }
+        XSetErrorHandler(previous_);
+    }
+
+private:
+    Display* display_;
+    XErrorHandler previous_;
+};
+
+} // namespace
+
 std::optional<ActiveWindowInfo> queryActiveWindow() {
+    // Hyprland/Wayland does not expose a focused toplevel through X11.  Xwayland
+    // can return a stale window id here; subsequent Xlib calls then invoke its
+    // default fatal error handler (BadWindow) and terminate Igi.  Let the
+    // capture layer take its Wayland-safe full-screen path instead.
+    const QByteArray sessionType = qgetenv("XDG_SESSION_TYPE");
+    if (sessionType.compare("wayland", Qt::CaseInsensitive) == 0 ||
+        !qgetenv("WAYLAND_DISPLAY").isEmpty()) {
+        return std::nullopt;
+    }
+
     Display* dpy = XOpenDisplay(nullptr);
     if (!dpy) {
         return std::nullopt;
     }
+    XErrorTrap xErrorTrap(dpy);
 
     Window root = DefaultRootWindow(dpy);
     Window active_win = 0;

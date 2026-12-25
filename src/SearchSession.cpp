@@ -88,6 +88,11 @@ SearchSession::SearchSession(
     // Escape in the overlay tears the session down and wipes the corpus.
     connect(overlay_, &ui::SearchOverlay::dismissed,
             this, &SearchSession::dismiss);
+
+    connect(overlay_, &ui::SearchOverlay::nextMatchRequested,
+            this, &SearchSession::selectNextMatch);
+    connect(overlay_, &ui::SearchOverlay::prevMatchRequested,
+            this, &SearchSession::selectPreviousMatch);
 }
 
 /**
@@ -99,9 +104,11 @@ SearchSession::SearchSession(
  * completed one (debounce), or an OCR job is still running.
  */
 void SearchSession::activate() {
-    // The hotkey is a toggle: pressing it again while the overlay is open closes it.
+    // The global shortcut is a deliberate on/off toggle.  The daemon remains
+    // idle in the background; only the small search UI is shown while needed.
+    // Escape remains an additional close action.
     if (overlay_ && overlay_->isVisible()) {
-        qDebug() << "[igi] SearchSession: Toggling overlay OFF.";
+        qDebug() << "[igi] SearchSession: toggling overlay off.";
         dismiss();
         return;
     }
@@ -286,7 +293,8 @@ void SearchSession::dismiss() {
 
     // Second pass plus munlock and clear (see below).
     munlockAndWipeCorpus();
-    // Forget the geometry so stale coordinates cannot be reused.
+    matches_.clear();
+    selectedMatchIndex_ = 0;
     capturedScreenRect_ = {};
     if (overlay_) {
         overlay_->hide();
@@ -425,47 +433,60 @@ void SearchSession::onOcrFinished() {
 void SearchSession::onQueryChanged(const QString& query) {
     if (corpus_.empty() || query.trimmed().isEmpty()) {
         // No corpus yet or empty query: clear highlights.
-        // Nothing to highlight yet: clear the overlay.
+        matches_.clear();
+        selectedMatchIndex_ = 0;
         overlay_->setHighlights({}, logicalScreenRect_);
         overlay_->setMatchInfo(0, 0, 0);
         return;
     }
 
-    // At most 50 matches with a minimum score of 0.70 (see FuzzySearch.h for the score).
-    const auto matches = search::FuzzySearch::topK(query, corpus_, 50, 0.70f);
+    // ── Fuzzy search (always on main thread, stays within 16 ms budget) ──
+    matches_ = search::FuzzySearch::topK(query, corpus_, 50, 0.70f);
+    selectedMatchIndex_ = 0;
+    renderSelectedMatch();
 
-    // Convert WordBox pixel rectangles (relative to the captured window, physical
-    // pixels) to absolute logical screen coordinates: add the window origin, then
-    // divide by the device pixel ratio.
-    const QPoint origin = capturedScreenRect_.topLeft();
-    std::vector<QRect> highlightRects;
-    highlightRects.reserve(matches.size());
+    qDebug() << "[igi] SearchSession:" << matches_.size()
+             << "match(es) for" << query;
+}
 
-    int firstPage = 0;
-    for (const auto& m : matches) {
-        const auto& wb = m.word;
-        // Remember the first page number (PDF input only; OCR words have pageIndex 0).
-        if (firstPage == 0 && wb.pageIndex > 0) {
-            firstPage = wb.pageIndex;
-        }
-        double logX = static_cast<double>(origin.x() + wb.x) / devicePixelRatio_;
-        double logY = static_cast<double>(origin.y() + wb.y) / devicePixelRatio_;
-        double logW = static_cast<double>(wb.w) / devicePixelRatio_;
-        double logH = static_cast<double>(wb.h) / devicePixelRatio_;
+void SearchSession::selectNextMatch() {
+    if (matches_.empty()) return;
+    selectedMatchIndex_ = (selectedMatchIndex_ + 1) % static_cast<int>(matches_.size());
+    renderSelectedMatch();
+}
 
-        highlightRects.emplace_back(
-            static_cast<int>(std::round(logX)),
-            static_cast<int>(std::round(logY)),
-            static_cast<int>(std::round(logW)),
-            static_cast<int>(std::round(logH)));
+void SearchSession::selectPreviousMatch() {
+    if (matches_.empty()) return;
+    selectedMatchIndex_ = (selectedMatchIndex_ - 1 + static_cast<int>(matches_.size()))
+        % static_cast<int>(matches_.size());
+    renderSelectedMatch();
+}
+
+void SearchSession::renderSelectedMatch() {
+    if (matches_.empty()) {
+        overlay_->setHighlights({}, logicalScreenRect_);
+        overlay_->setMatchInfo(0, 0, 0);
+        return;
     }
 
-    // Current-match index 0 for now; the overlay shows "n of total" and the page.
-    overlay_->setHighlights(highlightRects, logicalScreenRect_);
-    overlay_->setMatchInfo(0, static_cast<int>(matches.size()), firstPage);
+    const QPoint origin = capturedScreenRect_.topLeft();
+    const double dpr = devicePixelRatio_ > 0 ? devicePixelRatio_ : 1.0;
+    std::vector<QRect> rects;
+    rects.reserve(matches_.size());
+    for (const auto& match : matches_) {
+        const auto& word = match.word;
+        rects.emplace_back(
+            static_cast<int>(std::round(static_cast<double>(origin.x() + word.x) / dpr)),
+            static_cast<int>(std::round(static_cast<double>(origin.y() + word.y) / dpr)),
+            static_cast<int>(std::round(static_cast<double>(word.w) / dpr)),
+            static_cast<int>(std::round(static_cast<double>(word.h) / dpr)));
+    }
 
-    qDebug() << "[igi] SearchSession:" << matches.size()
-             << "match(es) for" << query;
+    // Make every hit visible immediately.  The count and Enter/Up/Down still
+    // identify and navigate the selected match.
+    overlay_->setHighlights(rects, logicalScreenRect_);
+    overlay_->setMatchInfo(selectedMatchIndex_, static_cast<int>(matches_.size()),
+                           matches_[selectedMatchIndex_].word.pageIndex);
 }
 
 }  // namespace igi

@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QTimer>
 
 namespace igi::ui {
 
@@ -47,11 +48,10 @@ HighlightOverlay::HighlightOverlay(QRect screenRect, QWidget* parent)
     // Window flags: frameless + stay on top + transparent for input, so mouse and
     // keyboard events pass through to the application underneath.
     : QWidget(parent,
-              Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
-              Qt::WindowTransparentForInput)
+              Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+              Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus)
 {
-    // Translucent so only the painted rectangles are visible; ShowWithoutActivating
-    // so showing it does not steal focus from the search bar.
+    setWindowTitle(QStringLiteral("Igi Highlights"));
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setGeometry(screenRect);
@@ -102,9 +102,9 @@ void HighlightOverlay::paintEvent(QPaintEvent* /*event*/) {
  */
 SearchOverlay::SearchOverlay(QWidget* parent)
     : QWidget(parent,
-              Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
+              Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
-    // Translucent window; the rounded dark background is painted by paintEvent().
+    setWindowTitle(QStringLiteral("Igi Search"));
     setAttribute(Qt::WA_TranslucentBackground);
     // Needed so the line edit can take keyboard focus in a frameless window.
     setFocusPolicy(Qt::StrongFocus);
@@ -144,7 +144,7 @@ SearchOverlay::SearchOverlay(QWidget* parent)
     matchCountLabel_->hide();
 
     // Shortcut hint
-    auto* hint = new QLabel("esc to close", this);
+    auto* hint = new QLabel("enter next · esc close", this);
     hint->setStyleSheet(
         "color: rgba(255,255,255,0.3); font-size: 11px; font-family: -apple-system;");
 
@@ -169,6 +169,8 @@ SearchOverlay::SearchOverlay(QWidget* parent)
     // Every edit of the text field is forwarded as queryChanged (search as you type).
     connect(searchField_, &QLineEdit::textChanged,
             this, &SearchOverlay::queryChanged);
+    connect(searchField_, &QLineEdit::returnPressed,
+            this, &SearchOverlay::nextMatchRequested);
 }
 
 /**
@@ -190,7 +192,13 @@ void SearchOverlay::activate(const QRect& targetScreen) {
     activateWindow();
     // A fresh session starts with an empty query and no match badge.
     searchField_->clear();
-    searchField_->setFocus();
+    // Wayland only honors focus requests after the surface is mapped.  Asking
+    // synchronously often accepts exactly one keystroke and then drops focus.
+    QTimer::singleShot(75, this, [this] {
+        raise();
+        activateWindow();
+        searchField_->setFocus(Qt::OtherFocusReason);
+    });
     if (matchCountLabel_) matchCountLabel_->hide();
 }
 
@@ -274,6 +282,15 @@ bool SearchOverlay::event(QEvent* event) {
     // Another window of this application got focus (for example the highlight
     // window on Wayland): not a real focus loss, ignore it.
     if (event->type() == QEvent::WindowDeactivate) {
+        // Wayland can report a transient deactivation while an always-on-top,
+        // input-transparent highlight surface is mapped.  It is not a user
+        // dismissal and must not hide the search field or discard its focus.
+        if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY") ||
+            qgetenv("XDG_SESSION_TYPE").compare("wayland", Qt::CaseInsensitive) == 0) {
+            return QWidget::event(event);
+        }
+
+        // If focus shifted to another window within our app (e.g. HighlightOverlay on Wayland), ignore it.
         if (QApplication::activeWindow() != nullptr) {
             return QWidget::event(event);
         }

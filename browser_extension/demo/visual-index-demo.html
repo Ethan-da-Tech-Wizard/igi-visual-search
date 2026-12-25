@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Igi visual-index fixture</title>
+<style>body{font:20px system-ui;margin:0;background:#111;color:#eee}section{min-height:92vh;padding:8vh 10vw}.card{margin:18vh 0;padding:42px;background:#263238;border-radius:16px}</style>
+<section><h1>Igi rendered-text fixture</h1><p>This ordinary text is a control.</p></section>
+<section><canvas id="scan" width="1200" height="260" aria-label="canvas text test"></canvas></section>
+<section><div class="card">Needle phrase: VIOLET ORBITAL KESTREL</div></section>
+<script>
+  const c = document.querySelector('#scan'), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = '#000'; x.font = 'bold 72px sans-serif';
+  x.fillText('Canvas-only phrase: AMBER NEBULA FALCON', 42, 150);
+</script>

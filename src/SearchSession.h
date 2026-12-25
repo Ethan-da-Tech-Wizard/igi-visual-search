@@ -21,6 +21,7 @@
 
 #include "ocr/OcrEngine.h"
 #include "search/BoundingBox.h"
+#include "search/FuzzySearch.h"
 
 namespace igi::core { class IScreenCapture; }
 namespace igi::ui   { 
@@ -68,6 +69,8 @@ private slots:
     void onOcrFinished();
     // The search text changed: run the fuzzy search and update the highlights.
     void onQueryChanged(const QString& query);
+    void selectNextMatch();
+    void selectPreviousMatch();
 
 private:
     // Collaborators, borrowed (not owned); main() keeps them alive for the whole run.
@@ -88,6 +91,12 @@ private:
     // The OCR corpus for the current session. Cleared on dismiss().
     std::vector<search::WordBox> corpus_;
 
+    // Search results remain in memory only for the visible session.  Keeping
+    // an explicit selected index makes Enter/Down/Up actual navigation rather
+    // than merely repainting every result at once.
+    std::vector<search::Match> matches_;
+    int selectedMatchIndex_ = 0;
+
     // Watcher for the async OCR QFuture.
     QFutureWatcher<std::vector<search::WordBox>> ocrWatcher_;
 
@@ -100,6 +109,7 @@ private:
 
     // Unlock and zero the corpus pages before releasing them (dismiss).
     void munlockAndWipeCorpus();
+    void renderSelectedMatch();
 };
 
 }  // namespace igi
